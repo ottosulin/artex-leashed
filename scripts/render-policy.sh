@@ -30,4 +30,14 @@ while IFS= read -r ip; do
     fi
 done <<<"$dns_ips"
 
+if [ -n "${LLM_PROXY_ALLOW_HOSTS:-}" ]; then
+    for entry in $LLM_PROXY_ALLOW_HOSTS; do
+        args+=(--extra-host "$entry")
+    done
+fi
+
+if [ "${ALLOW_EMPTY_TARGETS:-0}" = "1" ]; then
+    args+=(--allow-empty-targets)
+fi
+
 python3 "$ROOT/scripts/render_policy.py" "${args[@]}"

@@ -132,13 +132,27 @@ def render(
     allowlist_text: str,
     dns_ips: Sequence[str] = (),
     *,
+    extra_hosts: Sequence[str] = (),
     include_localhost: bool = True,
+    allow_empty_targets: bool = False,
 ) -> str:
     entries = parse_allowlist(allowlist_text)
-    if not entries:
+    if not entries and not allow_empty_targets:
         raise PolicyError(
             "the allowlist is empty; refusing to render a policy that would deny all egress"
         )
+
+    extra_entries: list[tuple[str, int | None]] = []
+    seen: set[tuple[str, int | None]] = set(entries)
+    for idx, raw_extra in enumerate(extra_hosts, start=1):
+        host, port = parse_entry(raw_extra, idx)
+        if not host:
+            continue
+        key = (host, port)
+        if key not in seen:
+            seen.add(key)
+            extra_entries.append(key)
+    extra_entries.sort(key=lambda item: (item[0], item[1] or 0))
 
     resolved_dns = validate_dns_ips([*DEFAULT_DNS_IPS, *dns_ips])
 
@@ -147,6 +161,9 @@ def render(
         hosts.append('Host::"127.0.0.1"')
     for ip in resolved_dns:
         hosts.append(f'Host::"{ip}:53"')
+    for host, port in extra_entries:
+        value = host if port is None else f"{host}:{port}"
+        hosts.append(f'Host::"{_cedar_string(value)}"')
     for host, port in entries:
         value = host if port is None else f"{host}:{port}"
         hosts.append(f'Host::"{_cedar_string(value)}"')
@@ -161,6 +178,7 @@ def render(
 // resolvers, and the allowlisted hosts.
 //
 // Allowlist entries: {len(entries)} ({wildcard_count} wildcard, HTTP(S)-only)
+// Extra host entries: {len(extra_entries)}
 // DNS resolvers: {", ".join(resolved_dns)}
 
 permit (principal, action in [Action::"FileOpen", Action::"FileOpenReadOnly", Action::"FileOpenReadWrite"], resource)
@@ -197,6 +215,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="IPv4 resolver address to permit on port 53 (repeatable)",
     )
     parser.add_argument(
+        "--extra-host",
+        action="append",
+        default=[],
+        metavar="HOST[:PORT]",
+        help="Additional validated host[:port] to permit (e.g. a local host-side LLM proxy)",
+    )
+    parser.add_argument(
+        "--allow-empty-targets",
+        action="store_true",
+        help="Permit an empty allowlist (useful for isolated sandbox self-tests with no target domains)",
+    )
+    parser.add_argument(
         "--no-localhost",
         action="store_true",
         help="do not permit 127.0.0.1 (the default setup needs it for PostgreSQL)",
@@ -208,7 +238,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         policy = render(
             allowlist_text,
             args.dns,
+            extra_hosts=args.extra_host,
             include_localhost=not args.no_localhost,
+            allow_empty_targets=args.allow_empty_targets,
         )
         write_policy(args.output, policy)
     except PolicyError as exc:
@@ -221,7 +253,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     entries = parse_allowlist(allowlist_text)
     wildcard_count = sum(1 for host, _ in entries if host.startswith("*."))
     print(
-        f"rendered {len(entries)} allowlist entries ({wildcard_count} wildcard) "
+        f"rendered {len(entries)} allowlist entries ({wildcard_count} wildcard), "
+        f"{len(args.extra_host)} extra host(s), "
         f"and {len(validate_dns_ips([*DEFAULT_DNS_IPS, *args.dns]))} DNS resolver(s) "
         f"to {args.output}",
         file=sys.stderr,

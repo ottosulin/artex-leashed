@@ -1,4 +1,4 @@
-.PHONY: build run stop policy test check clean distclean public-export
+.PHONY: build run stop policy test check review clean distclean public-export
 
 SHELL := /bin/bash
 PUBLIC_DIR ?= dist/public
@@ -16,10 +16,13 @@ policy:
 	./scripts/render-policy.sh
 
 test:
-	python3 -m unittest scripts.tests.test_render_policy -v
+	python3 -m unittest discover -s scripts/tests -t . -p 'test_*.py' -v
 
 check:
 	./scripts/check-host.sh
+
+review:
+	bash ./scripts/review-run.sh
 
 clean: stop
 	rm -rf .runtime policy/generated.cedar

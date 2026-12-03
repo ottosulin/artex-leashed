@@ -4,6 +4,7 @@
 .runtime/
 data/
 keys/
+logs/
 pgdata/
 config/allowlist.txt
 policy/generated.cedar

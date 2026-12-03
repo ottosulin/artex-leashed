@@ -9,8 +9,11 @@ allow/deny scenarios in this repository.
 
 The VM intentionally installs rootful Docker; rootless Docker cannot attach BPF.
 
-The VM mounts your home directory writable because Leash bind-mounts the policy, data, keys, and
-its share directory. Use a dedicated VM, not a shared production one.
+The VM mounts your home directory writable in the default template because Leash bind-mounts the
+policy, data, keys, and its share directory. For tighter isolation between the VM and your host
+credentials (`~/.ssh`, `~/.config/gcloud`, etc.), prefer mounting only this repository directory
+via `limactl start --mount "$(pwd):w"` (and remove the `~` mount from your local copy of the YAML).
+Use a dedicated VM, not a shared production one.
 
 ## 1. Create the VM
 
