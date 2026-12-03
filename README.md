@@ -17,6 +17,9 @@ container to wire into Leash's network namespace.
 | `config/allowlist.txt.example` | Tracked template using reserved `example.com` domains; copy it to the ignored local allowlist. |
 | `scripts/render_policy.py` | Strict allowlist parser and Cedar policy renderer. |
 | `scripts/tests/test_render_policy.py` | Offline unit tests for the renderer. |
+| `scripts/vertex_proxy.py` | Optional host-side Anthropic Messages API to Google Cloud Vertex AI auth/translation proxy. |
+| `scripts/tests/test_vertex_proxy.py` | Offline unit tests for the Vertex proxy. |
+| `scripts/review-run.sh` | Post-run summary of archived Leash egress denials and Vertex proxy usage/logs. |
 | `Dockerfile` | Overlay that adds PostgreSQL 15 and the embedded-DB entrypoint to the pinned Artex image. |
 | `LICENSE` | MIT license for this setup. |
 | `docker/artex-entrypoint.sh` | Initializes/starts PostgreSQL, builds the DSN, supervises Artex, drops `NET_RAW`. |
@@ -250,6 +253,42 @@ llm-gateway.internal.example.com:443
 If you use a public provider, add its API host (for example `api.anthropic.com` or
 `api.openai.com`) deliberately.
 
+### Optional: direct Google Cloud Vertex AI via host-side proxy
+
+Artex speaks the Anthropic Messages API (`/v1/messages`), not Vertex AI's `:rawPredict` /
+`:streamRawPredict` wire format. To call Claude models directly on Google Cloud Vertex AI without
+placing Google credentials inside the governed container or opening `googleapis.com` egress:
+
+1. Authenticate on the host with short-lived user credentials (static `GOOGLE_APPLICATION_CREDENTIALS`
+   service-account key files are refused):
+
+   ```bash
+   gcloud auth login
+   ```
+
+2. Configure `.env`:
+
+   ```dotenv
+   VERTEX_PROXY_ENABLED=1
+   VERTEX_PROJECT_ID=my-gcp-project
+   VERTEX_LOCATION=global
+   VERTEX_GCLOUD_ACCOUNT=you@example.com
+   VERTEX_ALLOWED_MODELS=claude-opus-4-6
+   ARTEX_LLM_MODEL=claude-opus-4-6
+   ```
+
+3. Run `./scripts/run.sh`. It starts `scripts/vertex_proxy.py` on host `127.0.0.1:18443` with a
+   per-run ephemeral token (max 12h TTL, never written to `.env`), auto-permits only the resolved
+   host proxy port in `policy/generated.cedar` (works with OrbStack `host.docker.internal`, Lima,
+   and Linux bridge), and archives per-run Leash egress logs plus host-side Vertex JSONL logs under
+   `logs/runs/<timestamp>/` (mode `0700`/`0600`).
+
+Leave any static LLM profile unconfigured in the Artex UI when using `VERTEX_PROXY_ENABLED=1` so
+Artex uses the ephemeral environment credentials automatically on each run.
+
+For isolated sandbox self-tests with no target domains in `config/allowlist.txt`, run
+`ALLOW_EMPTY_TARGETS=1 ./scripts/run.sh`.
+
 ### DNS
 
 `render-policy.sh` runs a throwaway container on Docker's default bridge, reads its
@@ -389,7 +428,8 @@ make build      # build Artex base + overlay
 make run        # render policy and start Leash
 make stop       # remove target/manager containers, keep data
 make policy     # re-render policy with detected DNS
-make test       # renderer unit tests
+make test       # renderer and Vertex proxy unit tests
+make review     # summarize the latest archived run under logs/runs/
 make clean      # remove .runtime and generated policy
 make distclean  # remove data, keys, and the PostgreSQL volume
 make public-export # copy public-safe files to dist/public
@@ -399,6 +439,7 @@ Data locations:
 
 - `data/` — Artex traffic index, task files, transcripts (bind mount).
 - `keys/` — `jwt.key` and `secret.key` (bind mount, mode 0700).
+- `logs/runs/<timestamp>/` — archived Leash manager/egress logs and host-side Vertex proxy JSONL logs (mode 0700).
 - `artex-leashed-pgdata` — PostgreSQL data (named Docker volume).
 
 Back up the database volume and keys together:

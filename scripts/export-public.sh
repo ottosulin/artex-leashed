@@ -21,7 +21,7 @@ cp "$ROOT/policy/.gitkeep" "$DEST/policy/"
 cp "$ROOT/scripts/"*.py "$ROOT/scripts/"*.sh "$DEST/scripts/"
 cp "$ROOT/scripts/tests/"*.py "$DEST/scripts/tests/"
 
-chmod +x "$DEST"/scripts/*.sh "$DEST"/docker/*.sh "$DEST"/scripts/render_policy.py
+chmod +x "$DEST"/scripts/*.sh "$DEST"/docker/*.sh "$DEST"/scripts/*.py
 
 forbidden_domain="super""metrics"
 local_path="/Users""/"

@@ -128,6 +128,27 @@ class RenderPolicyTests(unittest.TestCase):
             self.assertIn('Host::"192.0.2.53:53"', policy)
             self.assertNotIn('Host::"*"', policy)
 
+    def test_extra_hosts_are_validated_and_rendered(self) -> None:
+        policy = render_policy.render(
+            "example.com\n",
+            ["192.0.2.53"],
+            extra_hosts=["host.docker.internal:18443", "198.19.249.2:18443"],
+        )
+        self.assertIn('Host::"host.docker.internal:18443"', policy)
+        self.assertIn('Host::"198.19.249.2:18443"', policy)
+        with self.assertRaises(render_policy.PolicyError):
+            render_policy.render("example.com\n", extra_hosts=["*"])
+
+    def test_allow_empty_targets_for_isolated_selftest(self) -> None:
+        policy = render_policy.render(
+            "# intentionally empty\n",
+            ["192.0.2.53"],
+            extra_hosts=["host.docker.internal:18443"],
+            allow_empty_targets=True,
+        )
+        self.assertIn('Host::"host.docker.internal:18443"', policy)
+        self.assertNotIn('Host::"*"', policy)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
