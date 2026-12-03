@@ -414,42 +414,32 @@ class VertexProxyHandler(BaseHTTPRequestHandler):
         request_id = str(uuid.uuid4())
         start_ts = time.monotonic()
 
-        try:
-            status, summary, captured_resp, err_text = self._forward_with_retry(
-                upstream_path=upstream_path,
-                payload=encoded_upstream,
-                is_stream=is_stream,
-            )
-        except Exception as exc:  # noqa: BLE001
+        def _record(status: int, summary: dict, captured_resp: bytes, err_text: str | None) -> None:
             latency_ms = int((time.monotonic() - start_ts) * 1000)
             self._log_call(
                 request_id=request_id,
                 path=parsed.path,
                 model=model,
                 is_stream=is_stream,
-                status=502,
+                status=status,
                 latency_ms=latency_ms,
-                summary={},
+                summary=summary,
                 req_body=body,
-                resp_bytes=b"",
-                error=str(exc),
+                resp_bytes=captured_resp,
+                error=err_text,
             )
+
+        try:
+            self._forward_with_retry(
+                upstream_path=upstream_path,
+                payload=encoded_upstream,
+                is_stream=is_stream,
+                on_complete=_record,
+            )
+        except Exception as exc:  # noqa: BLE001
+            _record(502, {}, b"", str(exc))
             self._send_json_error(502, "api_error", f"Upstream Vertex request failed: {exc}")
             return
-
-        latency_ms = int((time.monotonic() - start_ts) * 1000)
-        self._log_call(
-            request_id=request_id,
-            path=parsed.path,
-            model=model,
-            is_stream=is_stream,
-            status=status,
-            latency_ms=latency_ms,
-            summary=summary,
-            req_body=body,
-            resp_bytes=captured_resp,
-            error=err_text,
-        )
 
     def _open_upstream_connection(self) -> tuple[http.client.HTTPConnection, str]:
         cfg = self.proxy_server.config
@@ -486,7 +476,8 @@ class VertexProxyHandler(BaseHTTPRequestHandler):
         upstream_path: str,
         payload: bytes,
         is_stream: bool,
-    ) -> tuple[int, dict, bytes, str | None]:
+        on_complete: Callable[[int, dict, bytes, str | None], None],
+    ) -> None:
         cfg = self.proxy_server.config
         beta_hdr = self.headers.get("anthropic-beta", "").strip()
 
@@ -543,12 +534,22 @@ class VertexProxyHandler(BaseHTTPRequestHandler):
                         if len(captured) < MAX_CAPTURED_RESPONSE_BYTES:
                             remaining = MAX_CAPTURED_RESPONSE_BYTES - len(captured)
                             captured.extend(chunk[:remaining])
+                    raw = bytes(captured)
+                    # Persist the audit log before signalling EOF to the client.
+                    on_complete(200, extract_sse_summary(raw), raw, None)
                     self.wfile.write(b"0\r\n\r\n")
                     self.wfile.flush()
-                    raw = bytes(captured)
-                    return 200, extract_sse_summary(raw), raw, None
+                    return
 
                 raw = resp.read()
+                summary = extract_json_summary(raw) if resp.status == 200 else {}
+                err_text = (
+                    raw[:2048].decode("utf-8", errors="replace")
+                    if resp.status >= 400
+                    else None
+                )
+                # Persist the audit log before sending the response to the client.
+                on_complete(resp.status, summary, raw[:MAX_CAPTURED_RESPONSE_BYTES], err_text)
                 self.send_response(resp.status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(raw)))
@@ -556,14 +557,7 @@ class VertexProxyHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(raw)
                 self.wfile.flush()
-
-                summary = extract_json_summary(raw) if resp.status == 200 else {}
-                err_text = (
-                    raw[:2048].decode("utf-8", errors="replace")
-                    if resp.status >= 400
-                    else None
-                )
-                return resp.status, summary, raw[:MAX_CAPTURED_RESPONSE_BYTES], err_text
+                return
             finally:
                 conn.close()
 
